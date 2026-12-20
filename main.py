@@ -269,7 +269,6 @@ class Bot:
         elif self.mode == BotMode.ANIPATH:
             self.special_words = [
                 "アニメ",
-                "旅行",
                 "鬼滅",
                 "anime",
                 "聖地巡礼",
@@ -277,7 +276,6 @@ class Bot:
             ]
             self.search_words = [
                 "これ描いて死ね",
-                "ゾンます"
                 "君の名は",
                 *self.special_words,
                 *self.special_words,
@@ -469,19 +467,34 @@ class Bot:
                 try:
                     # 下部のリアクション数情報、いいね済かどうかの情報も入っている
                     # 新UIではリアクション0件時にaria-labelが未設定(None)になるため空文字へフォールバックする
-                    group_aria_label = (
-                        temp.element_contain_temp("group", "role").get_attribute(
-                            "aria-label"
+                    if is_new_ui:
+                        group_elements = article.find_elements(
+                            By.XPATH,
+                            ".//div[@role='group' and substring(@id, string-length(@id) - 6) = '-counts']",
                         )
-                        or ""
-                    )
+                        if not group_elements:
+                            group_elements = article.find_elements(
+                                By.XPATH, ".//div[contains(@role,'group')]"
+                            )
+                        group_aria_label = (
+                            (group_elements[0].get_attribute("aria-label") or "")
+                            if group_elements
+                            else ""
+                        )
+                    else:
+                        group_aria_label = (
+                            temp.element_contain_temp("group", "role").get_attribute(
+                                "aria-label"
+                            )
+                            or ""
+                        )
                     bottom_info_list = (
                         re.split(r"[、,]\s*", group_aria_label)
                         if group_aria_label
                         else []
                     )
-                except Exception:
-                    print("謎エラースキップ(bottom_info_list)")
+                except Exception as e:
+                    print(f"謎エラースキップ(bottom_info_list): {type(e).__name__}")
                     continue
                 if "いいね済み" in bottom_info_list or "Liked" in bottom_info_list:
                     # print("いいね済みスキップ")
