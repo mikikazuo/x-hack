@@ -189,7 +189,8 @@ class Bot:
                 "ワークアウト",
                 *self.special_words,
                 "家トレ",
-                "ゴールドジム" "フィットネス",
+                "ゴールドジム",
+                "フィットネス",
                 "自重トレーニング",
                 "ボディメイク",
                 "朝トレ",
@@ -217,7 +218,6 @@ class Bot:
             # 競馬モード
             self.special_words = [
                 "競馬",
-                "アイルランドＴ",
                 "パチンコ",
                 "競艇",
                 "競輪",
@@ -226,6 +226,7 @@ class Bot:
             # 検索ワード
             self.search_words = [
                 *self.special_words,
+                "阪神ＪＦ",
                 "騎手",
                 "単勝",
                 "複勝",
@@ -268,12 +269,16 @@ class Bot:
         elif self.mode == BotMode.ANIPATH:
             self.special_words = [
                 "アニメ",
+                "旅行",
                 "鬼滅",
                 "anime",
                 "聖地巡礼",
                 "聖地",
             ]
             self.search_words = [
+                "これ描いて死ね",
+                "ゾンます"
+                "君の名は",
                 *self.special_words,
                 *self.special_words,
                 *self.special_words,
@@ -448,27 +453,74 @@ class Bot:
                 except StaleElementReferenceException:
                     print("謎エラースキップ(css-18t94o4)")
                     continue
+                # 新UI（XDSレイアウト）かどうかをいいねボタンのコンテナ属性で判別
+                try:
+                    is_new_ui = (
+                        len(
+                            article.find_elements(
+                                By.XPATH, ".//*[@data-engagement-action='like']"
+                            )
+                        )
+                        > 0
+                    )
+                except StaleElementReferenceException:
+                    print("謎エラースキップ(UI判別)")
+                    continue
                 try:
                     # 下部のリアクション数情報、いいね済かどうかの情報も入っている
-                    bottom_info_list = re.split(
-                        r"[、,]\s*",
+                    # 新UIではリアクション0件時にaria-labelが未設定(None)になるため空文字へフォールバックする
+                    group_aria_label = (
                         temp.element_contain_temp("group", "role").get_attribute(
                             "aria-label"
-                        ),
+                        )
+                        or ""
                     )
-                except:
+                    bottom_info_list = (
+                        re.split(r"[、,]\s*", group_aria_label)
+                        if group_aria_label
+                        else []
+                    )
+                except Exception:
                     print("謎エラースキップ(bottom_info_list)")
                     continue
                 if "いいね済み" in bottom_info_list or "Liked" in bottom_info_list:
                     # print("いいね済みスキップ")
                     continue
+                if is_new_ui:
+                    # 新UIではいいねボタンのaria-pressed属性でいいね済みかを判定する
+                    try:
+                        like_btn_check = article.find_elements(
+                            By.XPATH, ".//div[@data-engagement-action='like']//button"
+                        )
+                        if (
+                            like_btn_check
+                            and like_btn_check[0].get_attribute("aria-pressed")
+                            == "true"
+                        ):
+                            # print("いいね済みスキップ")
+                            continue
+                    except StaleElementReferenceException:
+                        print("謎エラースキップ(新UIいいね済み判定)")
+                        continue
                 try:
                     # 広告を弾くのに利用(広告は投稿時間の記載がない) ＆ その他、ツイートid・ツイート時間情報が入っている
                     # クラス名は言語設定やアップデートで変わるため、構造的な属性で特定する
-                    multi_info = temp.article.find_elements(
-                        By.XPATH,
-                        ".//a[contains(@href, '/status/') and @aria-label and @dir='ltr']",
-                    )
+                    if is_new_ui:
+                        # 新UIではプロモーション要素があれば広告としてスキップし、-timeリンクからURLを取得する
+                        if article.find_elements(
+                            By.XPATH,
+                            ".//*[substring(@id, string-length(@id) - 8) = '-promoted']",
+                        ):
+                            continue
+                        multi_info = temp.article.find_elements(
+                            By.XPATH,
+                            ".//a[contains(@href, '/status/') and substring(@id, string-length(@id) - 4) = '-time']",
+                        )
+                    else:
+                        multi_info = temp.article.find_elements(
+                            By.XPATH,
+                            ".//a[contains(@href, '/status/') and @aria-label and @dir='ltr']",
+                        )
                 except StaleElementReferenceException:
                     print("謎エラースキップ(multi_info)")
                     continue
@@ -480,7 +532,13 @@ class Bot:
                 self.dt = Data()
 
                 try:
-                    text_elements = temp.elements_temp("tweetText", "data-testid")
+                    if is_new_ui:
+                        text_elements = article.find_elements(
+                            By.XPATH,
+                            ".//span[substring(@id, string-length(@id) - 4) = '-text']",
+                        )
+                    else:
+                        text_elements = temp.elements_temp("tweetText", "data-testid")
                 except StaleElementReferenceException:
                     print("謎エラースキップ(text_elements)")
                     continue
@@ -552,52 +610,97 @@ class Bot:
                 # except StaleElementReferenceException:
                 #     print("原因不明のたまに起きるエラーが発生")
                 #     continue
-                temp_text = temp.element_temp(
-                    "css-g5y9jx r-1iusvr4 r-16y2uox r-1777fci r-kzbkwu"
-                ).text
-                self.dt.is_reply = "返信先" in temp_text or "Replying" in temp_text
+                if is_new_ui:
+                    # 新UIではid末尾が-replyの要素の有無で返信ツイートを判定する
+                    try:
+                        reply_elements = article.find_elements(
+                            By.XPATH,
+                            ".//*[substring(@id, string-length(@id) - 5) = '-reply']",
+                        )
+                        self.dt.is_reply = bool(
+                            reply_elements and reply_elements[0].text.strip()
+                        )
+                    except StaleElementReferenceException:
+                        print("謎エラースキップ(新UI返信判定)")
+                        continue
+                else:
+                    temp_text = temp.element_temp(
+                        "css-g5y9jx r-1iusvr4 r-16y2uox r-1777fci r-kzbkwu"
+                    ).text
+                    self.dt.is_reply = (
+                        "返信先" in temp_text or "Replying" in temp_text
+                    )
                 if self.dt.is_reply:  # 返信ツイートを弾く
                     # print("返信ツイートのためスキップ")
                     continue
 
-                self.dt.img_sum = len(temp.elements_temp("画像", "aria-label"))
-                self.dt.is_twitter_card = (
-                    len(
-                        temp.elements_temp(
-                            "css-1dbjc4n r-1igl3o0 r-pm2fo r-zmljjp r-rull8r r-qklmqi r-1adg3ll"
-                        )
+                if is_new_ui:
+                    attachments = article.find_elements(
+                        By.XPATH,
+                        ".//*[substring(@id, string-length(@id) - 11) = '-attachments']",
                     )
-                    > 0
-                )
+                    if attachments:
+                        self.dt.img_sum = len(
+                            attachments[0].find_elements(
+                                By.XPATH, ".//img[not(@alt='Card image')]"
+                            )
+                        )
+                        self.dt.is_twitter_card = (
+                            len(
+                                attachments[0].find_elements(
+                                    By.XPATH, ".//a[@target='_blank']"
+                                )
+                            )
+                            > 0
+                        )
+                    else:
+                        self.dt.img_sum = 0
+                        self.dt.is_twitter_card = False
+                else:
+                    self.dt.img_sum = len(temp.elements_temp("画像", "aria-label"))
+                    self.dt.is_twitter_card = (
+                        len(
+                            temp.elements_temp(
+                                "css-1dbjc4n r-1igl3o0 r-pm2fo r-zmljjp r-rull8r r-qklmqi r-1adg3ll"
+                            )
+                        )
+                        > 0
+                    )
                 # 使わないためコメントアウト（クラス名が定期的に変わっている）
                 # self.dt.is_quote = len(temp.elements_temp(quote_class_value)) > 0
 
                 for info in bottom_info_list:
                     info_split = info.split()
+                    if not info_split:
+                        continue
+                    try:
+                        count_val = int(info_split[0].replace(",", ""))
+                    except ValueError:
+                        continue
                     if (
                         "件の返信" in info_split
                         or "reply" in info_split
                         or "replies" in info_split
                     ):
-                        self.dt.reply_sum = int(info_split[0])
+                        self.dt.reply_sum = count_val
                     elif (
                         "件のリツイート" in info_split
                         or "repost" in info_split
                         or "reposts" in info_split
                     ):
-                        self.dt.retweet_sum = int(info_split[0])
+                        self.dt.retweet_sum = count_val
                     elif (
                         "件のいいね" in info_split
                         or "like" in info_split
                         or "likes" in info_split
                     ):
-                        self.dt.nice_sum = int(info_split[0])
+                        self.dt.nice_sum = count_val
                     elif (
                         "件の表示" in info_split
                         or "view" in info_split
                         or "views" in info_split
                     ):
-                        self.dt.impression_sum = int(info_split[0])
+                        self.dt.impression_sum = count_val
 
                 # ツイート時間といいねした時間の秒差分取得
                 # 英語対応が必要なためコメントアウト
@@ -621,34 +724,51 @@ class Bot:
                 #     self.dt.interval_from_action = int(
                 #         (dt_now - datetime.strptime(interval_from_action, '%Y年%m月%d日')).total_seconds())
 
-                # いいねクリック操作
-                self.driver_wait(By.XPATH, "//button[@data-testid='like']")
+                # いいねクリック操作（旧UI・新UIの両方を待機対象にする）
+                self.driver_wait(
+                    By.XPATH,
+                    "//button[@data-testid='like'] | //div[@data-engagement-action='like']//button",
+                )
                 try:
-                    nice = temp.element_temp("like", "data-testid", "button")
-                    # ボタンの色を取得して薄暗い色かどうかをチェック
-                    color_div = nice.find_element(By.XPATH, ".//div[@dir='ltr']")
-                    color_style = color_div.get_attribute("style")
-                    # SVGのクラスでいいね件数を判定
-                    svg = nice.find_element(By.TAG_NAME, "svg")
-                    svg_classes = svg.get_attribute("class")
-                    if "r-12c3ph5" in svg_classes:
-                        print("ブロックされているのでスキップ")
-                        continue
-                    # XPathを使用して孫以降の要素をチェック
-                    # descendant:: を使用することで、直接の子要素だけでなく、すべての子孫要素を検索
-                    if (
-                        len(
-                            nice.find_elements(
-                                By.XPATH,
-                                f".//descendant::*[contains(@class, 'r-4qtqp9 r-yyyyoo r-dnmrzs r-bnwqim r-lrvibr r-m6rgpd r-1xvli5t r-1hdv0qi')]",
-                            )
+                    if is_new_ui:
+                        nice = article.find_element(
+                            By.XPATH, ".//div[@data-engagement-action='like']//button"
                         )
-                        > 0
-                    ):
+                        if (
+                            nice.get_attribute("disabled") is not None
+                            or nice.get_attribute("aria-disabled") == "true"
+                        ):
+                            print("ブロックされているためスキップ")
+                            continue
+                        if nice.get_attribute("aria-pressed") == "true":
+                            continue
                         nice.click()
                     else:
-                        print("ブロックされているためスキップ")
-                        continue
+                        nice = temp.element_temp("like", "data-testid", "button")
+                        # ボタンの色を取得して薄暗い色かどうかをチェック
+                        color_div = nice.find_element(By.XPATH, ".//div[@dir='ltr']")
+                        color_style = color_div.get_attribute("style")
+                        # SVGのクラスでいいね件数を判定
+                        svg = nice.find_element(By.TAG_NAME, "svg")
+                        svg_classes = svg.get_attribute("class")
+                        if "r-12c3ph5" in svg_classes:
+                            print("ブロックされているのでスキップ")
+                            continue
+                        # XPathを使用して孫以降の要素をチェック
+                        # descendant:: を使用することで、直接の子要素だけでなく、すべての子孫要素を検索
+                        if (
+                            len(
+                                nice.find_elements(
+                                    By.XPATH,
+                                    f".//descendant::*[contains(@class, 'r-4qtqp9 r-yyyyoo r-dnmrzs r-bnwqim r-lrvibr r-m6rgpd r-1xvli5t r-1hdv0qi')]",
+                                )
+                            )
+                            > 0
+                        ):
+                            nice.click()
+                        else:
+                            print("ブロックされているためスキップ")
+                            continue
                 except ElementClickInterceptedException:
                     print(
                         "プロフィールダイアログが表示されていいねできないためスキップ"
@@ -669,7 +789,20 @@ class Bot:
                     return False
                 # 削除された場合のクラス名　'css-901oao css-16my406 r-1tl8opc r-bcqeeo r-qvutc0'
                 # TODO ここでBOTチェックが入った　エラー　selenium.common.exceptions.StaleElementReferenceException
-                if temp.elements_temp("like", "data-testid"):
+                if is_new_ui:
+                    like_buttons_after = article.find_elements(
+                        By.XPATH, ".//div[@data-engagement-action='like']//button"
+                    )
+                    if (
+                        like_buttons_after
+                        and like_buttons_after[0].get_attribute("aria-pressed")
+                        != "true"
+                    ):
+                        print(
+                            "API制限中", f'時刻:{dt_now.strftime("%Y/%m/%d %H:%M:%S")}'
+                        )
+                        raise Exception
+                elif temp.elements_temp("like", "data-testid"):
                     print("API制限中", f'時刻:{dt_now.strftime("%Y/%m/%d %H:%M:%S")}')
                     raise Exception
                 # BOT判定された場合、いいね強制解除と警告トーストが表示される
